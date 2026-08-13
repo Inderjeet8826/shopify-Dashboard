@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+
 import { Header } from "./Header";
 import { StatsCards } from "./StatsCards";
 import { ProductSelector } from "./ProductSelector";
 import { DateRangeFilter } from "./DateRangeFilter";
 import { StateOrdersTable } from "./StateOrdersTable";
+import { SettingsModal } from "./SettingsModal";
 import { ShopifyProductItem, OrdersApiResponse, ProductsApiResponse } from "@/types/shopify";
 import { formatDateInputValue, formatDateDisplay } from "@/lib/formatters";
 import { AlertTriangle, RefreshCw, KeyRound, Sparkles } from "lucide-react";
@@ -25,6 +27,10 @@ export const Dashboard: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
   const [isConfigured, setIsConfigured] = useState<boolean>(true);
+  const [storeDomain, setStoreDomain] = useState<string>("");
+
+  // Modal state
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
 
   // Active filter info for visual feedback
   const [appliedFilters, setAppliedFilters] = useState<{
@@ -56,28 +62,49 @@ export const Dashboard: React.FC = () => {
     });
   }, []);
 
-  // Fetch products catalog on initial mount
-  useEffect(() => {
-    async function loadProducts() {
-      try {
-        setProductsLoading(true);
-        const res = await fetch("/api/products");
-        const data: ProductsApiResponse = await res.json();
-
-        if (data.products) {
-          setProducts(data.products);
-        }
-        if (data.isConfigured !== undefined) {
-          setIsConfigured(data.isConfigured);
-        }
-      } catch (err: any) {
-        console.error("Failed to load products:", err);
-      } finally {
-        setProductsLoading(false);
+  // Fetch store configuration status
+  const loadConfigStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/config");
+      if (res.ok) {
+        const data = await res.json();
+        setIsConfigured(data.isConfigured);
+        setStoreDomain(data.domain || "");
       }
+    } catch (err) {
+      console.error("Failed to load connection status:", err);
     }
-    loadProducts();
   }, []);
+
+  // Load config status on mount
+  useEffect(() => {
+    loadConfigStatus();
+  }, [loadConfigStatus]);
+
+  // Fetch products catalog
+  const loadProducts = useCallback(async () => {
+    try {
+      setProductsLoading(true);
+      const res = await fetch("/api/products");
+      const data: ProductsApiResponse = await res.json();
+
+      if (data.products) {
+        setProducts(data.products);
+      }
+      if (data.isConfigured !== undefined) {
+        setIsConfigured(data.isConfigured);
+      }
+    } catch (err: any) {
+      console.error("Failed to load products:", err);
+    } finally {
+      setProductsLoading(false);
+    }
+  }, []);
+
+  // Fetch products on initial mount
+  useEffect(() => {
+    loadProducts();
+  }, [loadProducts]);
 
   // Fetch orders analytics function
   const fetchAnalytics = useCallback(
@@ -125,6 +152,7 @@ export const Dashboard: React.FC = () => {
     [products]
   );
 
+
   // Trigger initial fetch once dates are set
   useEffect(() => {
     if (startDate && endDate) {
@@ -150,12 +178,24 @@ export const Dashboard: React.FC = () => {
     setStartDate(initialStart);
     setEndDate(initialEnd);
 
-    fetchAnalytics("all", initialStart, initialEnd);
+  };
+
+  // Handle configuration saved successfully
+  const handleConfigSaved = () => {
+    loadConfigStatus();
+    loadProducts();
+    if (startDate && endDate) {
+      fetchAnalytics(selectedProduct, startDate, endDate);
+    }
   };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      <Header isConfigured={isConfigured} />
+      <Header 
+        isConfigured={isConfigured} 
+        storeDomain={storeDomain}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+      />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* Setup Banner if not configured */}
@@ -170,23 +210,17 @@ export const Dashboard: React.FC = () => {
                   Shopify API Not Connected (Showing Demo Analytics)
                 </h2>
                 <p className="text-xs text-amber-800 mt-1 leading-relaxed">
-                  To analyze real store orders, add your{" "}
-                  <code className="font-mono bg-amber-100/80 px-1 py-0.5 rounded text-amber-900">
-                    SHOPIFY_STORE_DOMAIN
-                  </code>{" "}
-                  and{" "}
-                  <code className="font-mono bg-amber-100/80 px-1 py-0.5 rounded text-amber-900">
-                    SHOPIFY_ACCESS_TOKEN
-                  </code>{" "}
-                  to your <code className="font-mono bg-amber-100/80 px-1 py-0.5 rounded">.env.local</code> file.
+                  To analyze real store orders, click the **Settings icon** in the header and add your connection credentials, or add them to your <code className="font-mono bg-amber-100/80 px-1 py-0.5 rounded">.env.local</code> file.
                 </p>
               </div>
             </div>
             <div className="shrink-0 flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-amber-200/70 text-amber-900">
-                <Sparkles className="h-3.5 w-3.5" />
-                Live Demo Active
-              </span>
+              <button
+                onClick={() => setIsSettingsOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-900 text-xs font-semibold rounded-lg transition-colors"
+              >
+                Configure Now
+              </button>
             </div>
           </div>
         )}
@@ -286,6 +320,13 @@ export const Dashboard: React.FC = () => {
           Shopify Order Analytics Dashboard • Powered by Shopify Admin GraphQL API
         </div>
       </footer>
+
+      {/* Settings Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        onSaved={handleConfigSaved}
+      />
     </div>
   );
 };

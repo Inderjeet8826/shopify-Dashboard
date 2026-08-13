@@ -1,12 +1,13 @@
 import React from "react";
-import { Store, CheckCircle2, AlertCircle } from "lucide-react";
+import { Store, CheckCircle2, AlertCircle, Settings } from "lucide-react";
 
 interface HeaderProps {
   isConfigured: boolean;
   storeDomain?: string;
+  onOpenSettings: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ isConfigured, storeDomain }) => {
+export const Header: React.FC<HeaderProps> = ({ isConfigured, storeDomain, onOpenSettings }) => {
   return (
     <header className="border-b border-slate-200 bg-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
@@ -27,9 +28,9 @@ export const Header: React.FC<HeaderProps> = ({ isConfigured, storeDomain }) => 
             </div>
           </div>
 
-          <div className="flex items-center">
+          <div className="flex items-center gap-3">
             {isConfigured ? (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm">
                 <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -43,11 +44,19 @@ export const Header: React.FC<HeaderProps> = ({ isConfigured, storeDomain }) => 
                 )}
               </div>
             ) : (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 shadow-sm">
                 <AlertCircle className="h-3.5 w-3.5 text-amber-600" />
                 <span>Demo Mode (Credentials Not Set)</span>
               </div>
             )}
+
+            <button
+              onClick={onOpenSettings}
+              className="p-2 border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-600 hover:text-slate-900 rounded-lg shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              title="Connection Settings"
+            >
+              <Settings className="h-4.5 w-4.5" />
+            </button>
           </div>
         </div>
       </div>
