@@ -81,6 +81,21 @@ export function normalizeIndianState(province?: string | null, provinceCode?: st
 /**
  * Calculates state-wise analytics from Shopify orders
  */
+export function normalizeCity(city?: string | null): string {
+  if (!city || city.trim() === "") {
+    return "Unknown City";
+  }
+  return city
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+/**
+ * Calculates state-wise and city-wise analytics from Shopify orders
+ */
 export function calculateStateAnalytics(
   orders: ShopifyOrderNode[],
   selectedProductId: string = "all"
@@ -96,6 +111,25 @@ export function calculateStateAnalytics(
       orderIds: Set<string>;
       units: number;
       revenue: number;
+      productsMap: Record<
+        string,
+        {
+          productId: string;
+          productName: string;
+          units: number;
+          revenue: number;
+          orderIds: Set<string>;
+        }
+      >;
+      citiesMap: Record<
+        string,
+        {
+          city: string;
+          units: number;
+          revenue: number;
+          orderIds: Set<string>;
+        }
+      >;
     }
   > = {};
 
@@ -116,12 +150,13 @@ export function calculateStateAnalytics(
     // Prioritize Indian orders, but gracefully handle missing country codes
     const isIndia = !countryCode || countryCode === "IN";
     if (!isIndia) {
-      // If order is explicitly international, skip for Indian state analysis
+      // If order is explicitly international, skip for Indian state/city analysis
       continue;
     }
 
     const stateName = normalizeIndianState(shipping?.province, shipping?.provinceCode);
     const stateCode = shipping?.provinceCode || undefined;
+    const cityName = normalizeCity(shipping?.city);
 
     // Filter relevant line items
     const relevantItems = (order.lineItems?.nodes || []).filter((item) => {
@@ -134,6 +169,7 @@ export function calculateStateAnalytics(
       continue;
     }
 
+    // Initialize State Map
     if (!stateMap[stateName]) {
       stateMap[stateName] = {
         state: stateName,
@@ -141,17 +177,18 @@ export function calculateStateAnalytics(
         orderIds: new Set<string>(),
         units: 0,
         revenue: 0,
+        productsMap: {},
+        citiesMap: {},
       };
     }
 
-    // Mark order as present for this state
+    // Mark order as present
     stateMap[stateName].orderIds.add(order.id);
     overallOrderIds.add(order.id);
 
     // Sum units and revenue for matching items
     for (const item of relevantItems) {
       const quantity = item.quantity || 0;
-      stateMap[stateName].units += quantity;
       overallUnits += quantity;
 
       // Calculate unit price
@@ -167,15 +204,69 @@ export function calculateStateAnalytics(
       const unitPrice = parseFloat(unitMoney?.amount || "0");
       const lineRevenue = unitPrice * quantity;
 
-      stateMap[stateName].revenue += lineRevenue;
       overallRevenue += lineRevenue;
+
+      // Aggregates for State
+      stateMap[stateName].units += quantity;
+      stateMap[stateName].revenue += lineRevenue;
+
+      // Product split aggregation
+      const prodId = item.variant?.product?.id || "unknown";
+      const prodName = item.variant?.product?.title || item.title || "Unknown Product";
+
+      // State product split
+      if (!stateMap[stateName].productsMap[prodId]) {
+        stateMap[stateName].productsMap[prodId] = {
+          productId: prodId,
+          productName: prodName,
+          units: 0,
+          revenue: 0,
+          orderIds: new Set<string>(),
+        };
+      }
+      stateMap[stateName].productsMap[prodId].units += quantity;
+      stateMap[stateName].productsMap[prodId].revenue += lineRevenue;
+      stateMap[stateName].productsMap[prodId].orderIds.add(order.id);
+
+      // City split inside the State
+      if (!stateMap[stateName].citiesMap[cityName]) {
+        stateMap[stateName].citiesMap[cityName] = {
+          city: cityName,
+          units: 0,
+          revenue: 0,
+          orderIds: new Set<string>(),
+        };
+      }
+      stateMap[stateName].citiesMap[cityName].units += quantity;
+      stateMap[stateName].citiesMap[cityName].revenue += lineRevenue;
+      stateMap[stateName].citiesMap[cityName].orderIds.add(order.id);
     }
   }
 
-  // Convert map to array and compute percentages
+  // Convert State Map to Array
   const states: StateAnalytics[] = Object.values(stateMap).map((entry) => {
     const ordersCount = entry.orderIds.size;
     const rev = Math.round(entry.revenue * 100) / 100;
+    
+    // Map products list
+    const productsList = Object.values(entry.productsMap).map((p) => ({
+      productId: p.productId,
+      productName: p.productName,
+      units: p.units,
+      revenue: Math.round(p.revenue * 100) / 100,
+      orders: p.orderIds.size,
+    }));
+    productsList.sort((a, b) => b.revenue - a.revenue || b.units - a.units);
+
+    // Map cities list (order-wise)
+    const citiesList = Object.values(entry.citiesMap).map((c) => ({
+      city: c.city,
+      orders: c.orderIds.size,
+      units: c.units,
+      revenue: Math.round(c.revenue * 100) / 100,
+    }));
+    citiesList.sort((a, b) => b.orders - a.orders || b.units - a.units || b.revenue - a.revenue);
+
     return {
       state: entry.state,
       stateCode: entry.stateCode,
@@ -184,13 +275,14 @@ export function calculateStateAnalytics(
       revenue: rev,
       percentageOfRevenue: overallRevenue > 0 ? (rev / overallRevenue) * 100 : 0,
       percentageOfUnits: overallUnits > 0 ? (entry.units / overallUnits) * 100 : 0,
+      products: productsList,
+      cities: citiesList,
     };
   });
 
-  // Sort descending by orders count by default
-  states.sort((a, b) => b.orders - a.orders || b.units - a.units || b.revenue - a.revenue);
+  // Sort states descending by orders
+  states.sort((a, b) => b.orders - a.orders || b.units - a.units);
 
-  // Identify top state
   const topStateItem = states.length > 0 ? states[0] : null;
 
   const summary: AnalyticsSummary = {
@@ -211,17 +303,120 @@ export function calculateStateAnalytics(
  */
 export function getSampleAnalytics(selectedProductTitle: string = "All Products") {
   const sampleStates: StateAnalytics[] = [
-    { state: "Maharashtra", stateCode: "MH", orders: 245, units: 312, revenue: 145000, percentageOfRevenue: 28.5, percentageOfUnits: 27.2 },
-    { state: "Delhi", stateCode: "DL", orders: 198, units: 241, revenue: 118500, percentageOfRevenue: 23.3, percentageOfUnits: 21.0 },
-    { state: "Karnataka", stateCode: "KA", orders: 176, units: 203, revenue: 98200, percentageOfRevenue: 19.3, percentageOfUnits: 17.7 },
-    { state: "Uttar Pradesh", stateCode: "UP", orders: 143, units: 188, revenue: 91400, percentageOfRevenue: 17.9, percentageOfUnits: 16.4 },
-    { state: "Rajasthan", stateCode: "RJ", orders: 121, units: 152, revenue: 72800, percentageOfRevenue: 14.3, percentageOfUnits: 13.2 },
-    { state: "Gujarat", stateCode: "GJ", orders: 98, units: 119, revenue: 61300, percentageOfRevenue: 12.0, percentageOfUnits: 10.4 },
-    { state: "Tamil Nadu", stateCode: "TN", orders: 84, units: 105, revenue: 53200, percentageOfRevenue: 10.4, percentageOfUnits: 9.1 },
-    { state: "Telangana", stateCode: "TS", orders: 72, units: 89, revenue: 44900, percentageOfRevenue: 8.8, percentageOfUnits: 7.8 },
-    { state: "West Bengal", stateCode: "WB", orders: 58, units: 71, revenue: 35800, percentageOfRevenue: 7.0, percentageOfUnits: 6.2 },
-    { state: "Haryana", stateCode: "HR", orders: 49, units: 62, revenue: 31200, percentageOfRevenue: 6.1, percentageOfUnits: 5.4 },
-    { state: "Madhya Pradesh", stateCode: "MP", orders: 40, units: 51, revenue: 25400, percentageOfRevenue: 5.0, percentageOfUnits: 4.4 },
+    { 
+      state: "Maharashtra", 
+      stateCode: "MH", 
+      orders: 245, 
+      units: 312, 
+      revenue: 145000, 
+      percentageOfRevenue: 28.5, 
+      percentageOfUnits: 27.2,
+      products: [
+        { productId: "sample-1", productName: "iPhone Case (Sample)", units: 180, revenue: 82000, orders: 140 },
+        { productId: "sample-2", productName: "Wireless Charger (Sample)", units: 92, revenue: 43000, orders: 75 },
+        { productId: "sample-3", productName: "Leather Wallet (Sample)", units: 40, revenue: 20000, orders: 30 },
+      ],
+      cities: [
+        { city: "Mumbai", orders: 140, units: 180, revenue: 82000 },
+        { city: "Pune", orders: 85, units: 105, revenue: 49000 },
+        { city: "Nagpur", orders: 20, units: 27, revenue: 14000 },
+      ]
+    },
+    { 
+      state: "Delhi", 
+      stateCode: "DL", 
+      orders: 198, 
+      units: 241, 
+      revenue: 118500, 
+      percentageOfRevenue: 23.3, 
+      percentageOfUnits: 21.0,
+      products: [
+        { productId: "sample-1", productName: "iPhone Case (Sample)", units: 130, revenue: 60000, orders: 105 },
+        { productId: "sample-2", productName: "Wireless Charger (Sample)", units: 80, revenue: 42000, orders: 68 },
+        { productId: "sample-3", productName: "Leather Wallet (Sample)", units: 31, revenue: 16500, orders: 25 },
+      ],
+      cities: [
+        { city: "New Delhi", orders: 98, units: 120, revenue: 58000 },
+        { city: "Dwarka", orders: 60, units: 75, revenue: 35000 },
+        { city: "Rohini", orders: 40, units: 46, revenue: 25500 },
+      ]
+    },
+    { 
+      state: "Karnataka", 
+      stateCode: "KA", 
+      orders: 176, 
+      units: 203, 
+      revenue: 98200, 
+      percentageOfRevenue: 19.3, 
+      percentageOfUnits: 17.7,
+      products: [
+        { productId: "sample-1", productName: "iPhone Case (Sample)", units: 105, revenue: 49000, orders: 90 },
+        { productId: "sample-2", productName: "Wireless Charger (Sample)", units: 68, revenue: 34000, orders: 58 },
+        { productId: "sample-3", productName: "Leather Wallet (Sample)", units: 30, revenue: 15200, orders: 28 },
+      ],
+      cities: [
+        { city: "Bengaluru", orders: 115, units: 135, revenue: 65000 },
+        { city: "Mysuru", orders: 41, units: 48, revenue: 22000 },
+        { city: "Mangaluru", orders: 20, units: 20, revenue: 11200 },
+      ]
+    },
+    { 
+      state: "Uttar Pradesh", 
+      stateCode: "UP", 
+      orders: 143, 
+      units: 188, 
+      revenue: 91400, 
+      percentageOfRevenue: 17.9, 
+      percentageOfUnits: 16.4,
+      products: [
+        { productId: "sample-1", productName: "iPhone Case (Sample)", units: 98, revenue: 45000, orders: 74 },
+        { productId: "sample-2", productName: "Wireless Charger (Sample)", units: 62, revenue: 31000, orders: 49 },
+        { productId: "sample-3", productName: "Leather Wallet (Sample)", units: 28, revenue: 15400, orders: 20 },
+      ],
+      cities: [
+        { city: "Noida", orders: 55, units: 70, revenue: 34000 },
+        { city: "Lucknow", orders: 48, units: 68, revenue: 32400 },
+        { city: "Kanpur", orders: 40, units: 50, revenue: 25000 },
+      ]
+    },
+    { 
+      state: "Rajasthan", 
+      stateCode: "RJ", 
+      orders: 121, 
+      units: 152, 
+      revenue: 72800, 
+      percentageOfRevenue: 14.3, 
+      percentageOfUnits: 13.2,
+      products: [
+        { productId: "sample-1", productName: "iPhone Case (Sample)", units: 82, revenue: 38000, orders: 65 },
+        { productId: "sample-2", productName: "Wireless Charger (Sample)", units: 50, revenue: 25000, orders: 42 },
+        { productId: "sample-3", productName: "Leather Wallet (Sample)", units: 20, revenue: 9800, orders: 14 },
+      ],
+      cities: [
+        { city: "Jaipur", orders: 60, units: 75, revenue: 35000 },
+        { city: "Jodhpur", orders: 38, units: 48, revenue: 22800 },
+        { city: "Udaipur", orders: 23, units: 29, revenue: 15000 },
+      ]
+    },
+    { 
+      state: "Gujarat", 
+      stateCode: "GJ", 
+      orders: 98, 
+      units: 119, 
+      revenue: 61300, 
+      percentageOfRevenue: 12.0, 
+      percentageOfUnits: 10.4,
+      products: [
+        { productId: "sample-1", productName: "iPhone Case (Sample)", units: 65, revenue: 31000, orders: 52 },
+        { productId: "sample-2", productName: "Wireless Charger (Sample)", units: 39, revenue: 20000, orders: 32 },
+        { productId: "sample-3", productName: "Leather Wallet (Sample)", units: 15, revenue: 10300, orders: 14 },
+      ],
+      cities: [
+        { city: "Ahmedabad", orders: 50, units: 62, revenue: 32000 },
+        { city: "Surat", orders: 30, units: 37, revenue: 19000 },
+        { city: "Vadodara", orders: 18, units: 20, revenue: 10300 },
+      ]
+    },
   ];
 
   const totalOrders = sampleStates.reduce((acc, s) => acc + s.orders, 0);

@@ -87,6 +87,21 @@ export interface NormalizedOrderLine {
   currency: string;
 }
 
+export interface StateProductBreakdown {
+  productId: string;
+  productName: string;
+  units: number;
+  revenue: number;
+  orders: number;
+}
+
+export interface StateCityBreakdown {
+  city: string;
+  orders: number;
+  units: number;
+  revenue: number;
+}
+
 export interface StateAnalytics {
   state: string;
   stateCode?: string;
@@ -95,6 +110,8 @@ export interface StateAnalytics {
   revenue: number;
   percentageOfRevenue?: number;
   percentageOfUnits?: number;
+  products?: StateProductBreakdown[];
+  cities?: StateCityBreakdown[];
 }
 
 export interface AnalyticsSummary {
