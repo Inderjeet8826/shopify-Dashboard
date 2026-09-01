@@ -5,44 +5,53 @@ import { formatDateInputValue } from "@/lib/formatters";
 interface DateRangeFilterProps {
   startDate: string;
   endDate: string;
+  activePreset?: "today" | "7" | "30" | "month" | "custom";
   onStartDateChange: (val: string) => void;
   onEndDateChange: (val: string) => void;
   onApply: () => void;
   onReset: () => void;
+  onSelectPreset?: (preset: "today" | "7" | "30" | "month", start: string, end: string) => void;
   loading?: boolean;
 }
 
 export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
   startDate,
   endDate,
+  activePreset = "30",
   onStartDateChange,
   onEndDateChange,
   onApply,
   onReset,
+  onSelectPreset,
   loading = false,
 }) => {
-  // Preset date helpers
-  const setPreset = (daysBack: number | "month" | "today") => {
-    const today = new Date();
-    const endStr = formatDateInputValue(today);
+  const today = new Date();
+  const endTodayStr = formatDateInputValue(today);
 
-    if (daysBack === "today") {
-      onStartDateChange(endStr);
-      onEndDateChange(endStr);
-      return;
-    }
+  // Compute preset dates
+  const handlePresetClick = (preset: "today" | "7" | "30" | "month") => {
+    let startStr = endTodayStr;
 
-    if (daysBack === "month") {
+    if (preset === "today") {
+      startStr = endTodayStr;
+    } else if (preset === "month") {
       const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-      onStartDateChange(formatDateInputValue(firstDay));
-      onEndDateChange(endStr);
-      return;
+      startStr = formatDateInputValue(firstDay);
+    } else if (preset === "7") {
+      const d = new Date();
+      d.setDate(today.getDate() - 7);
+      startStr = formatDateInputValue(d);
+    } else if (preset === "30") {
+      const d = new Date();
+      d.setDate(today.getDate() - 30);
+      startStr = formatDateInputValue(d);
     }
 
-    const start = new Date();
-    start.setDate(today.getDate() - daysBack);
-    onStartDateChange(formatDateInputValue(start));
-    onEndDateChange(endStr);
+    onStartDateChange(startStr);
+    onEndDateChange(endTodayStr);
+    if (onSelectPreset) {
+      onSelectPreset(preset, startStr, endTodayStr);
+    }
   };
 
   return (
@@ -109,7 +118,7 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
             ) : (
               <>
                 <Filter className="h-4 w-4" />
-                <span>Apply Filters</span>
+                <span>Apply Range</span>
               </>
             )}
           </button>
@@ -127,34 +136,50 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
         </div>
       </div>
 
-      {/* Quick Presets */}
+      {/* Quick Presets with unambiguous active highlights */}
       <div className="flex items-center gap-2 flex-wrap text-xs">
         <span className="text-slate-500 font-medium mr-1">Quick Ranges:</span>
         <button
           type="button"
-          onClick={() => setPreset("today")}
-          className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition-colors"
+          onClick={() => handlePresetClick("today")}
+          className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+            activePreset === "today"
+              ? "bg-emerald-600 text-white shadow-sm font-semibold"
+              : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+          }`}
         >
           Today
         </button>
         <button
           type="button"
-          onClick={() => setPreset(7)}
-          className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition-colors"
+          onClick={() => handlePresetClick("7")}
+          className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+            activePreset === "7"
+              ? "bg-emerald-600 text-white shadow-sm font-semibold"
+              : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+          }`}
         >
           Last 7 Days
         </button>
         <button
           type="button"
-          onClick={() => setPreset(30)}
-          className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 font-semibold transition-colors"
+          onClick={() => handlePresetClick("30")}
+          className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+            activePreset === "30"
+              ? "bg-emerald-600 text-white shadow-sm font-semibold"
+              : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+          }`}
         >
           Last 30 Days
         </button>
         <button
           type="button"
-          onClick={() => setPreset("month")}
-          className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition-colors"
+          onClick={() => handlePresetClick("month")}
+          className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+            activePreset === "month"
+              ? "bg-emerald-600 text-white shadow-sm font-semibold"
+              : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+          }`}
         >
           This Month
         </button>

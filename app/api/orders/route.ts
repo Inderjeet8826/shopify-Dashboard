@@ -19,20 +19,23 @@ export async function GET(request: NextRequest) {
         isConfigured: false,
         summary: sample.summary,
         states: sample.states,
+        runningProducts: sample.runningProducts || [],
         totalCount: sample.summary.totalOrders,
         message: "Shopify credentials not configured. Displaying demo analytics.",
       });
     }
 
-    // Build Shopify Search Query
-    // Query syntax: created_at:>=2026-08-01 created_at:<=2026-08-11 status:open,closed
-    const queryParts: string[] = ["status:open,closed"];
+    // Build Shopify Search Query matching store local timezone (IST +05:30)
+    // Note: In Shopify query syntax, timestamps with colons MUST be enclosed in quotes
+    const queryParts: string[] = ["status:any"];
 
     if (startDate) {
-      queryParts.push(`created_at:>=${startDate}T00:00:00Z`);
+      const formattedStart = startDate.includes("T") ? startDate : `${startDate}T00:00:00+05:30`;
+      queryParts.push(`created_at:>='${formattedStart}'`);
     }
     if (endDate) {
-      queryParts.push(`created_at:<=${endDate}T23:59:59Z`);
+      const formattedEnd = endDate.includes("T") ? endDate : `${endDate}T23:59:59+05:30`;
+      queryParts.push(`created_at:<='${formattedEnd}'`);
     }
 
     const shopifyQuery = queryParts.join(" ");
@@ -62,12 +65,13 @@ export async function GET(request: NextRequest) {
     }
 
     // Process orders through normalization and state analytics calculation
-    const { summary, states } = calculateStateAnalytics(allOrders, productId);
+    const { summary, states, runningProducts } = calculateStateAnalytics(allOrders, productId);
 
     return NextResponse.json({
       isConfigured: true,
       summary,
       states,
+      runningProducts,
       totalCount: allOrders.length,
     });
   } catch (error: any) {
@@ -84,6 +88,7 @@ export async function GET(request: NextRequest) {
           topState: "N/A",
         },
         states: [],
+        runningProducts: [],
       },
       { status: 500 }
     );

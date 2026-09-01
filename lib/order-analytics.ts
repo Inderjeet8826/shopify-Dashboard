@@ -2,6 +2,7 @@ import {
   ShopifyOrderNode,
   StateAnalytics,
   AnalyticsSummary,
+  RunningProductItem,
 } from "@/types/shopify";
 
 // Standard mapping of Indian State / UT codes and common spellings to canonical names
@@ -99,7 +100,7 @@ export function normalizeCity(city?: string | null): string {
 export function calculateStateAnalytics(
   orders: ShopifyOrderNode[],
   selectedProductId: string = "all"
-): { summary: AnalyticsSummary; states: StateAnalytics[] } {
+): { summary: AnalyticsSummary; states: StateAnalytics[]; runningProducts: RunningProductItem[] } {
   const isAll = !selectedProductId || selectedProductId === "all";
 
   // Map to hold aggregated state data
@@ -133,32 +134,64 @@ export function calculateStateAnalytics(
     }
   > = {};
 
+  // Map to aggregate running products across all valid orders
+  const runningProductsMap: Record<
+    string,
+    {
+      id: string;
+      title: string;
+      orderIds: Set<string>;
+      units: number;
+      revenue: number;
+    }
+  > = {};
+
   let detectedCurrency = "INR";
   const overallOrderIds = new Set<string>();
   let overallUnits = 0;
   let overallRevenue = 0;
 
   for (const order of orders) {
-    // Skip cancelled orders
-    if (order.cancelledAt) {
-      continue;
-    }
-
     const shipping = order.shippingAddress;
     const countryCode = shipping?.countryCodeV2?.toUpperCase();
 
-    // Prioritize Indian orders, but gracefully handle missing country codes
+    // Determine if shipping address is within India
     const isIndia = !countryCode || countryCode === "IN";
-    if (!isIndia) {
-      // If order is explicitly international, skip for Indian state/city analysis
-      continue;
+    const stateName = isIndia
+      ? normalizeIndianState(shipping?.province, shipping?.provinceCode)
+      : "International / Other";
+    const stateCode = isIndia ? (shipping?.provinceCode || undefined) : (countryCode || undefined);
+    const cityName = isIndia
+      ? normalizeCity(shipping?.city)
+      : (shipping?.city ? normalizeCity(shipping?.city) : "International");
+
+    // Collect all running products across every order in this period
+    for (const item of order.lineItems?.nodes || []) {
+      const pId = item.variant?.product?.id || item.title || "unknown";
+      const pTitle = item.variant?.product?.title || item.title || "Unknown Product";
+      const q = item.quantity || 0;
+      const unitMoney =
+        item.discountedUnitPriceSet?.shopMoney ||
+        item.originalUnitPriceSet?.shopMoney ||
+        order.totalPriceSet?.shopMoney;
+      const uPrice = parseFloat(unitMoney?.amount || "0");
+      const lRev = uPrice * q;
+
+      if (!runningProductsMap[pId]) {
+        runningProductsMap[pId] = {
+          id: pId,
+          title: pTitle,
+          orderIds: new Set<string>(),
+          units: 0,
+          revenue: 0,
+        };
+      }
+      runningProductsMap[pId].units += q;
+      runningProductsMap[pId].revenue += lRev;
+      runningProductsMap[pId].orderIds.add(order.id);
     }
 
-    const stateName = normalizeIndianState(shipping?.province, shipping?.provinceCode);
-    const stateCode = shipping?.provinceCode || undefined;
-    const cityName = normalizeCity(shipping?.city);
-
-    // Filter relevant line items
+    // Filter relevant line items for the selected product
     const relevantItems = (order.lineItems?.nodes || []).filter((item) => {
       if (isAll) return true;
       const prodId = item.variant?.product?.id;
@@ -283,6 +316,16 @@ export function calculateStateAnalytics(
   // Sort states descending by orders
   states.sort((a, b) => b.orders - a.orders || b.units - a.units);
 
+  // Convert running products map to sorted array
+  const runningProducts: RunningProductItem[] = Object.values(runningProductsMap).map((p) => ({
+    id: p.id,
+    title: p.title,
+    orderCount: p.orderIds.size,
+    units: p.units,
+    revenue: Math.round(p.revenue * 100) / 100,
+  }));
+  runningProducts.sort((a, b) => b.orderCount - a.orderCount || b.revenue - a.revenue);
+
   const topStateItem = states.length > 0 ? states[0] : null;
 
   const summary: AnalyticsSummary = {
@@ -295,7 +338,7 @@ export function calculateStateAnalytics(
     topStateRevenue: topStateItem ? topStateItem.revenue : 0,
   };
 
-  return { summary, states };
+  return { summary, states, runningProducts };
 }
 
 /**
@@ -419,6 +462,12 @@ export function getSampleAnalytics(selectedProductTitle: string = "All Products"
     },
   ];
 
+  const sampleRunningProducts: RunningProductItem[] = [
+    { id: "sample-1", title: "iPhone Case (Sample)", orderCount: 566, units: 660, revenue: 287000 },
+    { id: "sample-2", title: "Wireless Charger (Sample)", orderCount: 302, units: 366, revenue: 184400 },
+    { id: "sample-3", title: "Leather Wallet (Sample)", orderCount: 135, units: 154, revenue: 76700 },
+  ];
+
   const totalOrders = sampleStates.reduce((acc, s) => acc + s.orders, 0);
   const totalUnits = sampleStates.reduce((acc, s) => acc + s.units, 0);
   const totalRevenue = sampleStates.reduce((acc, s) => acc + s.revenue, 0);
@@ -434,5 +483,6 @@ export function getSampleAnalytics(selectedProductTitle: string = "All Products"
       topStateRevenue: 145000,
     },
     states: sampleStates,
+    runningProducts: sampleRunningProducts,
   };
 }

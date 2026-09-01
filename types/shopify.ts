@@ -1,6 +1,7 @@
 export interface ShopifyProductItem {
   id: string;
   title: string;
+  orderCount?: number;
 }
 
 export interface ShopifyMoney {
@@ -124,9 +125,18 @@ export interface AnalyticsSummary {
   topStateRevenue?: number;
 }
 
+export interface RunningProductItem {
+  id: string;
+  title: string;
+  orderCount: number;
+  units: number;
+  revenue: number;
+}
+
 export interface OrdersApiResponse {
   summary: AnalyticsSummary;
   states: StateAnalytics[];
+  runningProducts?: RunningProductItem[];
   isConfigured?: boolean;
   totalCount?: number;
   error?: string;

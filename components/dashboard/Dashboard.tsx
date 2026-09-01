@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 
 import { Header } from "./Header";
 import { StatsCards } from "./StatsCards";
@@ -10,10 +10,10 @@ import { StateOrdersTable } from "./StateOrdersTable";
 import { SettingsModal } from "./SettingsModal";
 import { ShopifyProductItem, OrdersApiResponse, ProductsApiResponse } from "@/types/shopify";
 import { formatDateInputValue, formatDateDisplay } from "@/lib/formatters";
-import { AlertTriangle, RefreshCw, KeyRound, Sparkles } from "lucide-react";
+import { AlertTriangle, RefreshCw, KeyRound } from "lucide-react";
 
 export const Dashboard: React.FC = () => {
-  // Products state
+  // Products catalog state
   const [products, setProducts] = useState<ShopifyProductItem[]>([]);
   const [productsLoading, setProductsLoading] = useState<boolean>(true);
 
@@ -21,6 +21,7 @@ export const Dashboard: React.FC = () => {
   const [selectedProduct, setSelectedProduct] = useState<string>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
+  const [activePreset, setActivePreset] = useState<"today" | "7" | "30" | "month" | "custom">("30");
 
   // Analytics state
   const [analytics, setAnalytics] = useState<OrdersApiResponse | null>(null);
@@ -32,35 +33,19 @@ export const Dashboard: React.FC = () => {
   // Modal state
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
 
+  // Request ID ref to prevent stale response race conditions
+  const activeRequestId = useRef<number>(0);
+
   // Active filter info for visual feedback
   const [appliedFilters, setAppliedFilters] = useState<{
     productTitle: string;
     startDate: string;
     endDate: string;
   }>({
-    productTitle: "All Products",
+    productTitle: "All Running Products",
     startDate: "",
     endDate: "",
   });
-
-  // Initialize dates on mount (Last 30 days)
-  useEffect(() => {
-    const today = new Date();
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(today.getDate() - 30);
-
-    const initialEnd = formatDateInputValue(today);
-    const initialStart = formatDateInputValue(thirtyDaysAgo);
-
-    setStartDate(initialStart);
-    setEndDate(initialEnd);
-
-    setAppliedFilters({
-      productTitle: "All Products",
-      startDate: initialStart,
-      endDate: initialEnd,
-    });
-  }, []);
 
   // Fetch store configuration status
   const loadConfigStatus = useCallback(async () => {
@@ -75,11 +60,6 @@ export const Dashboard: React.FC = () => {
       console.error("Failed to load connection status:", err);
     }
   }, []);
-
-  // Load config status on mount
-  useEffect(() => {
-    loadConfigStatus();
-  }, [loadConfigStatus]);
 
   // Fetch products catalog
   const loadProducts = useCallback(async () => {
@@ -101,14 +81,10 @@ export const Dashboard: React.FC = () => {
     }
   }, []);
 
-  // Fetch products on initial mount
-  useEffect(() => {
-    loadProducts();
-  }, [loadProducts]);
-
-  // Fetch orders analytics function
+  // Fetch orders analytics function with race-condition prevention
   const fetchAnalytics = useCallback(
     async (prodId: string, start: string, end: string) => {
+      const currentRequestId = ++activeRequestId.current;
       try {
         setLoading(true);
         setError("");
@@ -121,6 +97,11 @@ export const Dashboard: React.FC = () => {
         const res = await fetch(`/api/orders?${params.toString()}`);
         const data: OrdersApiResponse = await res.json();
 
+        // If a newer request was dispatched while this was in-flight, discard this response
+        if (currentRequestId !== activeRequestId.current) {
+          return;
+        }
+
         if (!res.ok || data.error) {
           throw new Error(data.error || "Failed to fetch order analytics.");
         }
@@ -131,9 +112,11 @@ export const Dashboard: React.FC = () => {
         }
 
         // Update applied filter labels
-        let prodName = "All Products";
+        let prodName = "All Running Products";
         if (prodId !== "all") {
-          const found = products.find((p) => p.id === prodId);
+          const found =
+            data.runningProducts?.find((p) => p.id === prodId) ||
+            products.find((p) => p.id === prodId);
           if (found) prodName = found.title;
         }
 
@@ -143,29 +126,81 @@ export const Dashboard: React.FC = () => {
           endDate: end,
         });
       } catch (err: any) {
-        console.error("Error fetching order analytics:", err);
-        setError(err.message || "Unable to load Shopify order data.");
+        if (currentRequestId === activeRequestId.current) {
+          console.error("Error fetching order analytics:", err);
+          setError(err.message || "Unable to load Shopify order data.");
+        }
       } finally {
-        setLoading(false);
+        if (currentRequestId === activeRequestId.current) {
+          setLoading(false);
+        }
       }
     },
     [products]
   );
 
-
-  // Trigger initial fetch once dates are set
+  // Initialize dates and trigger initial fetch on mount
   useEffect(() => {
-    if (startDate && endDate) {
-      fetchAnalytics(selectedProduct, startDate, endDate);
-    }
-  }, [startDate, endDate]); // eslint-disable-line react-hooks/exhaustive-deps
+    loadConfigStatus();
+    loadProducts();
 
-  // Handle Apply button click
+    const today = new Date();
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(today.getDate() - 30);
+
+    const initialEnd = formatDateInputValue(today);
+    const initialStart = formatDateInputValue(thirtyDaysAgo);
+
+    setStartDate(initialStart);
+    setEndDate(initialEnd);
+    setActivePreset("30");
+
+    setAppliedFilters({
+      productTitle: "All Running Products",
+      startDate: initialStart,
+      endDate: initialEnd,
+    });
+
+    fetchAnalytics("all", initialStart, initialEnd);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Handle Product change from dropdown with instant fetch
+  const handleProductChange = (newProductId: string) => {
+    setSelectedProduct(newProductId);
+    fetchAnalytics(newProductId, startDate, endDate);
+  };
+
+  // Handle Apply button click for custom dates
   const handleApplyFilters = () => {
+    setActivePreset("custom");
     fetchAnalytics(selectedProduct, startDate, endDate);
   };
 
-  // Handle Reset button click
+  // Handle manual start date change
+  const handleStartDateChange = (val: string) => {
+    setStartDate(val);
+    setActivePreset("custom");
+  };
+
+  // Handle manual end date change
+  const handleEndDateChange = (val: string) => {
+    setEndDate(val);
+    setActivePreset("custom");
+  };
+
+  // Handle Quick Range Preset select with instant fetch
+  const handlePresetSelect = (
+    preset: "today" | "7" | "30" | "month",
+    newStart: string,
+    newEnd: string
+  ) => {
+    setActivePreset(preset);
+    setStartDate(newStart);
+    setEndDate(newEnd);
+    fetchAnalytics(selectedProduct, newStart, newEnd);
+  };
+
+  // Handle Reset button click with instant fetch
   const handleResetFilters = () => {
     const today = new Date();
     const thirtyDaysAgo = new Date();
@@ -177,7 +212,8 @@ export const Dashboard: React.FC = () => {
     setSelectedProduct("all");
     setStartDate(initialStart);
     setEndDate(initialEnd);
-
+    setActivePreset("30");
+    fetchAnalytics("all", initialStart, initialEnd);
   };
 
   // Handle configuration saved successfully
@@ -253,10 +289,11 @@ export const Dashboard: React.FC = () => {
             {/* Product Selector */}
             <div className="lg:col-span-4">
               <ProductSelector
-                products={products}
+                products={analytics?.runningProducts || []}
+                totalOrders={analytics?.summary?.totalOrders}
                 selectedProduct={selectedProduct}
-                onChange={setSelectedProduct}
-                loading={productsLoading}
+                onChange={handleProductChange}
+                loading={loading}
               />
             </div>
 
@@ -265,10 +302,12 @@ export const Dashboard: React.FC = () => {
               <DateRangeFilter
                 startDate={startDate}
                 endDate={endDate}
-                onStartDateChange={setStartDate}
-                onEndDateChange={setEndDate}
+                activePreset={activePreset}
+                onStartDateChange={handleStartDateChange}
+                onEndDateChange={handleEndDateChange}
                 onApply={handleApplyFilters}
                 onReset={handleResetFilters}
+                onSelectPreset={handlePresetSelect}
                 loading={loading}
               />
             </div>
